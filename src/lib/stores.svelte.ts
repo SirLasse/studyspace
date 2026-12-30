@@ -1,16 +1,45 @@
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import * as api from './api';
 import { notifyDesktop, playChime } from './notifications';
-import type {
-  AppConfig,
-  Goal,
-  MediaItem,
-  NoteItem,
-  PomodoroPhase,
-  StatsSummary,
-  Subject,
-  TimerMode,
+import {
+  DEFAULT_SHORTCUTS,
+  type AppConfig,
+  type Goal,
+  type MediaItem,
+  type NoteItem,
+  type PomodoroPhase,
+  type ShortcutsConfig,
+  type StatsSummary,
+  type Subject,
+  type TimerMode,
 } from './types';
+
+export function eventToShortcut(e: KeyboardEvent): string | null {
+  const ignored = ['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'];
+  if (ignored.includes(e.code)) return null;
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  parts.push(e.code);
+  return parts.join('+');
+}
+
+export function formatShortcutLabel(shortcut: string): string {
+  if (!shortcut) return 'Unbound';
+  return shortcut
+    .split('+')
+    .map((part) => {
+      if (part.startsWith('Key')) return part.slice(3);
+      if (part.startsWith('Digit')) return part.slice(5);
+      if (part === 'Comma') return ',';
+      if (part === 'Period') return '.';
+      if (part === 'Slash') return '/';
+      if (part === 'Backquote') return '`';
+      return part;
+    })
+    .join('+');
+}
 
 export function formatTime(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -63,6 +92,7 @@ const DEFAULT_CONFIG: AppConfig = {
   },
   widget_positions: {},
   widget_sizes: {},
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
 class StudyStore {
@@ -105,8 +135,12 @@ class StudyStore {
         api.listNotes(),
         api.getStats(this.statsRange),
       ]);
-      this.config = cfg;
-      document.body.classList.toggle('lite-mode', !!cfg.lite_mode);
+      this.config = {
+        ...DEFAULT_CONFIG,
+        ...cfg,
+        shortcuts: { ...DEFAULT_SHORTCUTS, ...(cfg.shortcuts ?? {}) },
+      };
+      document.body.classList.toggle('lite-mode', !!this.config.lite_mode);
       this.subjects = subs;
       this.goals = gs;
       this.notes = ns;
@@ -194,6 +228,20 @@ class StudyStore {
     if (!this.running) {
       this.applyTimerDefaults();
     }
+  }
+
+  updateShortcut(action: keyof ShortcutsConfig, binding: string) {
+    this.config.shortcuts = {
+      ...DEFAULT_SHORTCUTS,
+      ...(this.config.shortcuts ?? {}),
+      [action]: binding,
+    };
+    this.saveConfigDebounced();
+  }
+
+  resetShortcuts() {
+    this.config.shortcuts = { ...DEFAULT_SHORTCUTS };
+    this.saveConfigDebounced();
   }
 
   toggleWidget(key: string) {

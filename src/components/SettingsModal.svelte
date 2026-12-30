@@ -1,11 +1,41 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { X } from 'lucide-svelte';
+  import { X, RotateCcw } from 'lucide-svelte';
   import { getAppPaths } from '../lib/api';
-  import { store } from '../lib/stores.svelte';
-  import type { AppPaths } from '../lib/types';
+  import { store, eventToShortcut, formatShortcutLabel } from '../lib/stores.svelte';
+  import type { AppPaths, ShortcutsConfig } from '../lib/types';
 
   let paths = $state<AppPaths | null>(null);
+  let recordingAction = $state<keyof ShortcutsConfig | null>(null);
+
+  const shortcutItems: { key: keyof ShortcutsConfig; label: string }[] = [
+    { key: 'toggle_timer', label: 'Start / Pause Timer' },
+    { key: 'reset_timer', label: 'Reset Timer' },
+    { key: 'toggle_mini', label: 'Toggle Mini Timer' },
+    { key: 'toggle_fullscreen', label: 'Toggle Fullscreen' },
+    { key: 'toggle_stats', label: 'Open / Close Stats' },
+    { key: 'toggle_settings', label: 'Open Settings' },
+  ];
+
+  function handleWindowKeyDown(e: KeyboardEvent) {
+    if (recordingAction) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        recordingAction = null;
+        return;
+      }
+      const binding = eventToShortcut(e);
+      if (binding) {
+        store.updateShortcut(recordingAction, binding);
+        recordingAction = null;
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      store.showSettingsModal = false;
+    }
+  }
 
   onMount(async () => {
     try {
@@ -16,7 +46,7 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (store.showSettingsModal = false)} />
+<svelte:window onkeydown={handleWindowKeyDown} />
 
 <div class="modal-backdrop" role="presentation" onclick={() => (store.showSettingsModal = false)}>
   <div
@@ -157,8 +187,37 @@
     {/if}
 
     <div class="shortcuts-box">
-      <div class="paths-title">Keyboard Shortcuts</div>
-      <span><code>Space</code> Start/Pause · <code>R</code> Reset · <code>M</code> Mini Timer · <code>F11</code> Fullscreen</span>
+      <div class="shortcuts-head">
+        <span class="paths-title">Keyboard Shortcuts (click to rebind)</span>
+        <button
+          type="button"
+          class="glass-btn tiny"
+          onclick={() => {
+            recordingAction = null;
+            store.resetShortcuts();
+          }}
+          title="Restore default shortcuts"
+        >
+          <RotateCcw size={12} /> Reset
+        </button>
+      </div>
+      <div class="shortcut-list">
+        {#each shortcutItems as item}
+          <div class="shortcut-row">
+            <span>{item.label}</span>
+            <button
+              type="button"
+              class="shortcut-btn"
+              class:recording={recordingAction === item.key}
+              onclick={() => (recordingAction = recordingAction === item.key ? null : item.key)}
+            >
+              {recordingAction === item.key
+                ? 'Press a key...'
+                : formatShortcutLabel(store.config.shortcuts?.[item.key] ?? '')}
+            </button>
+          </div>
+        {/each}
+      </div>
     </div>
   </div>
 </div>
@@ -263,5 +322,53 @@
     font-size: 0.72rem;
     color: var(--text-primary);
     word-break: break-all;
+  }
+
+  .shortcuts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+
+  .tiny {
+    padding: 3px 8px;
+    font-size: 0.7rem;
+  }
+
+  .shortcut-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .shortcut-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+  }
+
+  .shortcut-btn {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    padding: 4px 10px;
+    border-radius: 7px;
+    background: rgba(255, 245, 235, 0.08);
+    border: 1px solid rgba(248, 212, 168, 0.16);
+    color: var(--accent-strong);
+    min-width: 96px;
+    text-align: center;
+    transition: border-color 0.15s, background 0.15s;
+  }
+
+  .shortcut-btn:hover {
+    border-color: var(--accent);
+  }
+
+  .shortcut-btn.recording {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text-primary);
   }
 </style>

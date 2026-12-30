@@ -15,6 +15,24 @@ export interface WidgetSize {
   height: number;
 }
 
+export interface ShortcutsConfig {
+  toggle_timer: string;
+  reset_timer: string;
+  toggle_mini: string;
+  toggle_fullscreen: string;
+  toggle_stats: string;
+  toggle_settings: string;
+}
+
+export const DEFAULT_SHORTCUTS: ShortcutsConfig = {
+  toggle_timer: 'Space',
+  reset_timer: 'KeyR',
+  toggle_mini: 'KeyM',
+  toggle_fullscreen: 'F11',
+  toggle_stats: 'KeyS',
+  toggle_settings: 'Comma',
+};
+
 export interface AppConfig {
   pomodoro_minutes: number;
   short_break_minutes: number;
@@ -39,6 +57,7 @@ export interface AppConfig {
   widget_visibility: Record<string, boolean>;
   widget_positions: Record<string, WidgetPos>;
   widget_sizes: Record<string, WidgetSize>;
+  shortcuts: ShortcutsConfig;
 }
 
 export interface AppPaths {

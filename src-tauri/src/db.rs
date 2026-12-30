@@ -650,6 +650,16 @@ pub fn get_stats(conn: &Connection, range: &str) -> Result<StatsSummary, String>
     })
 }
 
+fn sanitize_csv_cell(raw: &str) -> String {
+    let trimmed = raw.replace('"', "\"\"");
+    let first = trimmed.chars().next();
+    if matches!(first, Some('=' | '+' | '-' | '@' | '\t' | '\r')) {
+        format!("'{trimmed}")
+    } else {
+        trimmed
+    }
+}
+
 pub fn export_data(conn: &Connection, format: &str, target_path: &str) -> Result<(), String> {
     let sessions = list_recent_sessions(conn, 100_000)?;
     let goals = list_goals(conn, true)?;
@@ -659,7 +669,7 @@ pub fn export_data(conn: &Connection, format: &str, target_path: &str) -> Result
         "csv" => {
             let mut csv = String::from("id,date,mode,subject,duration_seconds,completed,started_at,ended_at\n");
             for s in sessions {
-                let subj = s.subject_name.unwrap_or_default().replace('"', "\"\"");
+                let subj = sanitize_csv_cell(&s.subject_name.unwrap_or_default());
                 csv.push_str(&format!(
                     "{},{},{},\"{}\",{},{},{},{}\n",
                     s.id,
@@ -687,4 +697,92 @@ pub fn export_data(conn: &Connection, format: &str, target_path: &str) -> Result
 
     fs::write(target_path, content).map_err(|e| format!("Export failed: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE subjects (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL, created_at TEXT NOT NULL);
+            CREATE TABLE goals (id TEXT PRIMARY KEY, title TEXT NOT NULL, subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL, completed INTEGER NOT NULL DEFAULT 0, target_date TEXT NOT NULL, created_at TEXT NOT NULL, completed_at TEXT);
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, mode TEXT NOT NULL, subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL, goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL, duration_seconds INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 1, started_at TEXT NOT NULL, ended_at TEXT NOT NULL, local_date TEXT NOT NULL);
+            CREATE TABLE notes (id TEXT PRIMARY KEY, content TEXT NOT NULL, subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL, created_at TEXT NOT NULL);
+            ",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn crud_stats_exports_and_csv_injection_protection() {
+        let conn = test_conn();
+
+        // Subjects CRUD + empty rejection
+        assert!(create_subject(&conn, "   ".into(), "#fff".into()).is_err());
+        let sub = create_subject(&conn, "=CMD|' /C calc'!A0".into(), "#e06c75".into()).unwrap();
+        assert_eq!(list_subjects(&conn).unwrap().len(), 1);
+
+        // Goals persist across toggle
+        let g = create_goal(&conn, "Read chapter 1".into(), Some(sub.id.clone())).unwrap();
+        let toggled = toggle_goal(&conn, &g.id).unwrap();
+        assert!(toggled.completed);
+        assert_eq!(list_goals(&conn, false).unwrap().len(), 1);
+
+        // Notes CRUD + Markdown export
+        assert!(create_note(&conn, "".into(), None).is_err());
+        let n = create_note(&conn, "Remember key insight".into(), Some(sub.id.clone())).unwrap();
+        assert_eq!(list_notes(&conn).unwrap().len(), 1);
+        let tmp_md = std::env::temp_dir().join("studyspace_test_notes.md");
+        export_notes_markdown(&conn, tmp_md.to_str().unwrap()).unwrap();
+        let md_out = fs::read_to_string(&tmp_md).unwrap();
+        assert!(md_out.contains("Remember key insight"));
+        let _ = fs::remove_file(&tmp_md);
+        delete_note(&conn, &n.id).unwrap();
+        assert_eq!(list_notes(&conn).unwrap().len(), 0);
+
+        // Sessions & Stats (full-year heatmap, streak, CSV sanitization)
+        let now = Local::now().to_rfc3339();
+        log_session(
+            &conn,
+            NewSessionInput {
+                mode: "pomodoro".into(),
+                subject_id: Some(sub.id.clone()),
+                goal_id: Some(g.id.clone()),
+                duration_seconds: 1500,
+                completed: true,
+                started_at: now.clone(),
+                ended_at: now,
+            },
+        )
+        .unwrap();
+
+        let stats = get_stats(&conn, "week").unwrap();
+        assert_eq!(stats.today_seconds, 1500);
+        assert_eq!(stats.current_streak_days, 1);
+        assert!(stats.heatmap.len() >= 365 && stats.heatmap.len() <= 366);
+
+        let tmp_csv = std::env::temp_dir().join("studyspace_test_export.csv");
+        export_data(&conn, "csv", tmp_csv.to_str().unwrap()).unwrap();
+        let csv_out = fs::read_to_string(&tmp_csv).unwrap();
+        // Verify CSV formula injection is neutralized with leading single quote
+        assert!(csv_out.contains("\"'=CMD|' /C calc'!A0\""));
+        let _ = fs::remove_file(&tmp_csv);
+
+        let tmp_json = std::env::temp_dir().join("studyspace_test_export.json");
+        export_data(&conn, "json", tmp_json.to_str().unwrap()).unwrap();
+        let json_out = fs::read_to_string(&tmp_json).unwrap();
+        assert!(json_out.contains("\"sessions\""));
+        let _ = fs::remove_file(&tmp_json);
+
+        // Subject deletion cascades to SET NULL without failing
+        delete_subject(&conn, &sub.id).unwrap();
+        assert_eq!(list_subjects(&conn).unwrap().len(), 0);
+        delete_goal(&conn, &g.id).unwrap();
+        assert_eq!(list_goals(&conn, true).unwrap().len(), 0);
+    }
 }

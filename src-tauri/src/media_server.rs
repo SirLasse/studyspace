@@ -2,14 +2,27 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct MediaServerInfo {
     pub port: u16,
     pub token: String,
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn percent_decode(s: &str) -> String {
@@ -36,26 +49,27 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn mime_for_path(path: &Path) -> &'static str {
+/// Strictly allow only known media file extensions (prevents arbitrary file read via loopback).
+pub fn allowed_media_mime(path: &Path) -> Option<&'static str> {
     match path
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_lowercase())
         .as_deref()
     {
-        Some("mp4") | Some("m4v") => "video/mp4",
-        Some("webm") => "video/webm",
-        Some("mkv") => "video/x-matroska",
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        Some("gif") => "image/gif",
-        Some("mp3") => "audio/mpeg",
-        Some("ogg") | Some("opus") => "audio/ogg",
-        Some("flac") => "audio/flac",
-        Some("wav") => "audio/wav",
-        Some("m4a") => "audio/mp4",
-        _ => "application/octet-stream",
+        Some("mp4") | Some("m4v") => Some("video/mp4"),
+        Some("webm") => Some("video/webm"),
+        Some("mkv") => Some("video/x-matroska"),
+        Some("png") => Some("image/png"),
+        Some("jpg") | Some("jpeg") => Some("image/jpeg"),
+        Some("webp") => Some("image/webp"),
+        Some("gif") => Some("image/gif"),
+        Some("mp3") => Some("audio/mpeg"),
+        Some("ogg") | Some("opus") => Some("audio/ogg"),
+        Some("flac") => Some("audio/flac"),
+        Some("wav") => Some("audio/wav"),
+        Some("m4a") => Some("audio/mp4"),
+        _ => None,
     }
 }
 
@@ -94,8 +108,8 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
                 let tok = expected_token.clone();
                 tokio::spawn(async move {
                     let mut req_buf = vec![0u8; 8192];
-                    let n = match socket.read(&mut req_buf).await {
-                        Ok(n) if n > 0 => n,
+                    let n = match timeout(Duration::from_secs(5), socket.read(&mut req_buf)).await {
+                        Ok(Ok(n)) if n > 0 => n,
                         _ => return,
                     };
                     let req_str = String::from_utf8_lossy(&req_buf[..n]);
@@ -112,8 +126,14 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
                         return;
                     }
 
-                    // Parse query params: /media?token=...&path=...
-                    let query = target.split_once('?').map(|x| x.1).unwrap_or("");
+                    let (route, query) = target.split_once('?').unwrap_or((target, ""));
+                    if route != "/media" {
+                        let _ = socket
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    }
+
                     let mut req_token = None;
                     let mut req_path = None;
                     for pair in query.split('&') {
@@ -126,7 +146,12 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
                         }
                     }
 
-                    if req_token.as_deref() != Some(tok.as_str()) {
+                    let valid_token = req_token
+                        .as_deref()
+                        .map(|t| constant_time_eq(t.as_bytes(), tok.as_bytes()))
+                        .unwrap_or(false);
+
+                    if !valid_token {
                         let _ = socket
                             .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                             .await;
@@ -140,8 +165,30 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
                         return;
                     };
 
-                    let path = Path::new(&file_path_str);
-                    let mut file = match File::open(path) {
+                    // Reject null bytes and canonicalize path to resolve symlinks cleanly
+                    if file_path_str.contains('\0') {
+                        let _ = socket
+                            .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    }
+
+                    let Ok(canonical) = std::fs::canonicalize(Path::new(&file_path_str)) else {
+                        let _ = socket
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    };
+
+                    // Enforce strict media extension allowlist AFTER symlink resolution
+                    let Some(mime) = allowed_media_mime(&canonical) else {
+                        let _ = socket
+                            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    };
+
+                    let mut file = match File::open(&canonical) {
                         Ok(f) => f,
                         Err(_) => {
                             let _ = socket
@@ -161,9 +208,6 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
                         }
                     };
 
-                    let mime = mime_for_path(path);
-
-                    // Parse optional Range header: "Range: bytes=start-end"
                     let mut range_header: Option<&str> = None;
                     for line in lines {
                         if let Some((k, v)) = line.split_once(':') {
@@ -209,7 +253,7 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
 
                     let content_len = if total_len == 0 { 0 } else { end - start + 1 };
                     let mut headers = format!(
-                        "{status_line}\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=3600\r\nContent-Length: {content_len}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n"
+                        "{status_line}\r\nContent-Type: {mime}\r\nX-Content-Type-Options: nosniff\r\nAccept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\nContent-Length: {content_len}\r\nConnection: close\r\n"
                     );
                     if status_line.contains("206") {
                         headers.push_str(&format!("Content-Range: bytes {start}-{end}/{total_len}\r\n"));
@@ -248,4 +292,73 @@ pub fn start_media_server() -> Result<MediaServerInfo, String> {
     });
 
     Ok(MediaServerInfo { port, token })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    fn send_raw_http(port: u16, req: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        resp
+    }
+
+    #[test]
+    fn media_server_enforces_token_allowlist_and_ranges() {
+        let info = start_media_server().unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+
+        let tmp_mp4 = std::env::temp_dir().join("studyspace_test_loop.mp4");
+        let tmp_txt = std::env::temp_dir().join("studyspace_test_secret.txt");
+        std::fs::write(&tmp_mp4, b"0123456789abcdefghij").unwrap();
+        std::fs::write(&tmp_txt, b"SECRET_DATA").unwrap();
+
+        // 1. Wrong token -> 403
+        let r1 = send_raw_http(
+            info.port,
+            &format!(
+                "GET /media?token=wrong&path={} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                tmp_mp4.to_string_lossy()
+            ),
+        );
+        assert!(r1.starts_with("HTTP/1.1 403"), "Expected 403, got: {r1}");
+
+        // 2. Valid token but non-media .txt -> 403 (arbitrary file read blocked!)
+        let r2 = send_raw_http(
+            info.port,
+            &format!(
+                "GET /media?token={}&path={} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                info.token,
+                tmp_txt.to_string_lossy()
+            ),
+        );
+        assert!(r2.starts_with("HTTP/1.1 403"), "Expected 403 for .txt, got: {r2}");
+        assert!(!r2.contains("SECRET_DATA"));
+
+        // 3. Valid token + valid .mp4 + Range request -> 206 Partial Content
+        let r3 = send_raw_http(
+            info.port,
+            &format!(
+                "GET /media?token={}&path={} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-9\r\n\r\n",
+                info.token,
+                tmp_mp4.to_string_lossy()
+            ),
+        );
+        assert!(r3.starts_with("HTTP/1.1 206"), "Expected 206, got: {r3}");
+        assert!(r3.contains("Content-Range: bytes 0-9/20"));
+        assert!(r3.contains("X-Content-Type-Options: nosniff"));
+        assert!(r3.ends_with("0123456789"));
+
+        // 4. POST method -> 405
+        let r4 = send_raw_http(info.port, "POST /media HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(r4.starts_with("HTTP/1.1 405"), "Expected 405, got: {r4}");
+
+        let _ = std::fs::remove_file(&tmp_mp4);
+        let _ = std::fs::remove_file(&tmp_txt);
+    }
 }

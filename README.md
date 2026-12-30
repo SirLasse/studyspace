@@ -108,13 +108,17 @@ The built `.deb` package will be located at:
 
 ## Keyboard Shortcuts
 
-| Shortcut | Action |
+All shortcuts can be customized in **Settings → Keyboard Shortcuts** (click any binding to record a new key or modifier combination):
+
+| Default Shortcut | Action |
 | --- | --- |
 | `Space` | Start / Pause timer |
 | `R` | Reset timer (auto-saves focus time `>= 30s`) |
 | `M` | Toggle Mini Timer mode |
 | `F11` | Toggle Fullscreen |
-| `Esc` | Close Stats / Settings modal |
+| `S` | Open / Close Statistics |
+| `,` | Open Settings |
+| `Esc` | Close active modal |
 
 ---
 

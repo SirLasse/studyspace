@@ -16,4 +16,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breath Guide:** 10 guided breathwork & pranayama routines with pulsing orb, detailed benefits/instructions, and optional 432 Hz phase chimes.
 - **Wisdom & Focus Quotes:** 36 offline quotes spanning Buddhism, Yoga, and Stoicism/Focus with category filters and auto-rotation.
 - **Statistics:** Daily goal progress, streaks, 14-day chart, subject breakdown, full calendar-year activity heatmap, and CSV/JSON export.
-- **Linux Integration & Performance:** System tray with live timer tooltip, live remaining time in window title, Mini Timer mode, draggable & content-aware resizable widgets, and **Performance / Lite Mode** toggle.
+- **Linux Integration & Performance:** System tray with live timer tooltip, live remaining time in window title, Mini Timer mode, draggable & content-aware resizable widgets, customizable keyboard shortcuts in Settings, and **Performance / Lite Mode** toggle.
+- **Security Hardening:** Strict CSP (`assetProtocol` disabled, `img-src` restricted to `i.scdn.co`), constant-time token + extension-allowlisted loopback media server, MPRIS magic-byte cover validation, and CSV formula-injection sanitization.

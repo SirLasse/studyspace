@@ -26,10 +26,10 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:*; img-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* file: data: blob: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* file: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+      "csp": "default-src 'self' http://127.0.0.1:*; img-src 'self' http://127.0.0.1:* data: blob: https://i.scdn.co; media-src 'self' http://127.0.0.1:* blob:; style-src 'self' 'unsafe-inline'; script-src 'self'",
       "assetProtocol": {
-        "enable": true,
-        "scope": ["**"]
+        "enable": false,
+        "scope": []
       }
     }
   },

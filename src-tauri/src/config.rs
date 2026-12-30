@@ -25,6 +25,30 @@ pub struct WidgetSize {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ShortcutsConfig {
+    pub toggle_timer: String,
+    pub reset_timer: String,
+    pub toggle_mini: String,
+    pub toggle_fullscreen: String,
+    pub toggle_stats: String,
+    pub toggle_settings: String,
+}
+
+impl Default for ShortcutsConfig {
+    fn default() -> Self {
+        Self {
+            toggle_timer: "Space".into(),
+            reset_timer: "KeyR".into(),
+            toggle_mini: "KeyM".into(),
+            toggle_fullscreen: "F11".into(),
+            toggle_stats: "KeyS".into(),
+            toggle_settings: "Comma".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub pomodoro_minutes: u32,
     pub short_break_minutes: u32,
@@ -49,6 +73,7 @@ pub struct AppConfig {
     pub widget_visibility: HashMap<String, bool>,
     pub widget_positions: HashMap<String, WidgetPos>,
     pub widget_sizes: HashMap<String, WidgetSize>,
+    pub shortcuts: ShortcutsConfig,
 }
 
 impl Default for AppConfig {
@@ -87,6 +112,7 @@ impl Default for AppConfig {
             widget_visibility: vis,
             widget_positions: HashMap::new(),
             widget_sizes: HashMap::new(),
+            shortcuts: ShortcutsConfig::default(),
         }
     }
 }
@@ -128,4 +154,27 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("Serialize error: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("Failed to write config: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_roundtrip_and_backwards_compat() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.shortcuts.toggle_timer, "Space");
+        assert!(!cfg.lite_mode);
+
+        let json = serde_json::to_string(&cfg).unwrap();
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.pomodoro_minutes, 25);
+        assert_eq!(parsed.shortcuts.reset_timer, "KeyR");
+
+        // Older partial config without shortcuts / lite_mode must deserialize cleanly
+        let legacy = r#"{"pomodoro_minutes": 50}"#;
+        let legacy_parsed: AppConfig = serde_json::from_str(legacy).unwrap();
+        assert_eq!(legacy_parsed.pomodoro_minutes, 50);
+        assert_eq!(legacy_parsed.shortcuts.toggle_mini, "KeyM");
+    }
 }

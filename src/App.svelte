@@ -29,7 +29,7 @@
   import StatsModal from './components/StatsModal.svelte';
   import SettingsModal from './components/SettingsModal.svelte';
   import MiniTimerView from './components/MiniTimerView.svelte';
-  import { store, formatDurationHuman } from './lib/stores.svelte';
+  import { store, formatDurationHuman, eventToShortcut } from './lib/stores.svelte';
 
   onMount(() => {
     void store.init();
@@ -46,19 +46,33 @@
     }).then((fn) => (unlistenMini = fn));
 
     function onKeyDown(e: KeyboardEvent) {
+      if (store.showSettingsModal) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.code === 'Space') {
+      const pressed = eventToShortcut(e);
+      if (!pressed) return;
+      const sc = store.config.shortcuts;
+
+      if (pressed === sc.toggle_timer) {
         e.preventDefault();
         store.toggleTimer();
-      } else if (e.key === 'r' || e.key === 'R') {
+      } else if (pressed === sc.reset_timer) {
+        e.preventDefault();
         void store.resetTimer(true);
-      } else if (e.key === 'm' || e.key === 'M') {
+      } else if (pressed === sc.toggle_mini) {
+        e.preventDefault();
         void store.toggleMiniMode();
-      } else if (e.key === 'F11') {
+      } else if (pressed === sc.toggle_fullscreen) {
         e.preventDefault();
         void store.toggleFullscreen();
+      } else if (pressed === sc.toggle_stats) {
+        e.preventDefault();
+        if (!store.showStatsModal) void store.refreshStats();
+        store.showStatsModal = !store.showStatsModal;
+      } else if (pressed === sc.toggle_settings) {
+        e.preventDefault();
+        store.showSettingsModal = true;
       }
     }
 

@@ -40,34 +40,44 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn resolve_art_url(raw: String) -> Option<String> {
+pub fn resolve_art_url(raw: String) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
     // Fix legacy Spotify Desktop MPRIS URL
     if let Some(rest) = raw.strip_prefix("https://open.spotify.com/image/") {
-        return Some(format!("https://i.scdn.co/image/{rest}"));
+        if rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Some(format!("https://i.scdn.co/image/{rest}"));
+        }
+        return None;
     }
     // Convert local file:// artUrl (e.g., Firefox/Chromium MPRIS cache) into an inline data URI
+    // Strictly validate image magic bytes before encoding
     if let Some(path_part) = raw.strip_prefix("file://") {
         let decoded = percent_decode(path_part);
         if let Ok(bytes) = fs::read(&decoded) {
             if bytes.len() <= 4 * 1024 * 1024 {
-                let mime = if bytes.starts_with(b"\x89PNG") {
-                    "image/png"
+                let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    Some("image/png")
                 } else if bytes.starts_with(b"\xFF\xD8\xFF") {
-                    "image/jpeg"
+                    Some("image/jpeg")
                 } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
-                    "image/webp"
+                    Some("image/webp")
                 } else {
-                    "image/png"
+                    None
                 };
-                return Some(format!("data:{mime};base64,{}", base64_encode(&bytes)));
+                if let Some(m) = mime {
+                    return Some(format!("data:{m};base64,{}", base64_encode(&bytes)));
+                }
             }
         }
         return None;
     }
-    Some(raw)
+    // Only allow safe HTTPS album art URLs (blocks javascript:, data:, file: spoofing)
+    if raw.starts_with("https://") {
+        return Some(raw);
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,4 +320,42 @@ pub async fn send_mpris_action(bus_name: &str, action: &str) -> Result<(), Strin
         .await
         .map_err(|e| format!("MPRIS action {method} failed: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_art_url_security_and_rewrites() {
+        // Legacy Spotify rewrite
+        assert_eq!(
+            resolve_art_url("https://open.spotify.com/image/ab67616d00001e02".into()),
+            Some("https://i.scdn.co/image/ab67616d00001e02".into())
+        );
+        // Reject unsafe schemes
+        assert_eq!(resolve_art_url("javascript:alert(1)".into()), None);
+        assert_eq!(resolve_art_url("data:text/html,<script>x</script>".into()), None);
+        assert_eq!(resolve_art_url("http://insecure.example/a.png".into()), None);
+        // Valid HTTPS passes
+        assert_eq!(
+            resolve_art_url("https://i.scdn.co/image/abc".into()),
+            Some("https://i.scdn.co/image/abc".into())
+        );
+
+        // Local PNG passes magic-byte check, non-image text file is rejected
+        let tmp_png = std::env::temp_dir().join("studyspace_test_cover.png");
+        let tmp_txt = std::env::temp_dir().join("studyspace_test_fake.png");
+        let _ = fs::write(&tmp_png, b"\x89PNG\r\n\x1a\n0000");
+        let _ = fs::write(&tmp_txt, b"root:x:0:0:root:/root:/bin/bash");
+
+        let ok_res = resolve_art_url(format!("file://{}", tmp_png.to_string_lossy()));
+        assert!(ok_res.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+
+        let bad_res = resolve_art_url(format!("file://{}", tmp_txt.to_string_lossy()));
+        assert_eq!(bad_res, None);
+
+        let _ = fs::remove_file(&tmp_png);
+        let _ = fs::remove_file(&tmp_txt);
+    }
 }
