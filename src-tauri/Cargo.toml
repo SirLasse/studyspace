@@ -1,8 +1,11 @@
 [package]
 name = "studyspace"
 version = "0.1.0"
-description = "StudySpace - Offline Lo-Fi Solo Study Room for Linux"
+description = "StudySpace - Offline Lo-Fi Solo Study Workspace for Linux"
 authors = ["SirLasse"]
+license = "MIT"
+repository = "https://github.com/SirLasse/studyspace"
+homepage = "https://github.com/SirLasse/studyspace"
 edition = "2021"
 
 [lib]

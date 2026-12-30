@@ -1,6 +1,24 @@
 {
   "name": "studyspace",
   "version": "0.1.0",
+  "description": "Lightweight, 100% offline solo study workspace for Linux built with Tauri v2 and Svelte 5",
+  "license": "MIT",
+  "author": "SirLasse",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SirLasse/studyspace.git"
+  },
+  "keywords": [
+    "linux",
+    "tauri",
+    "svelte",
+    "pomodoro",
+    "study",
+    "offline",
+    "lofi",
+    "breathwork",
+    "mpris"
+  ],
   "private": true,
   "type": "module",
   "scripts": {

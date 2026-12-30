@@ -116,7 +116,63 @@ class StudyStore {
       }
       this.applyTimerDefaults();
     } catch (err) {
-      console.error('Init failed:', err);
+      // Browser-only dev preview fallback (outside Tauri runtime)
+      if (!('__TAURI_INTERNALS__' in window)) {
+        this.subjects = [
+          { id: 's1', name: 'Deep Work', color: '#e06c75' },
+          { id: 's2', name: 'Coding', color: '#7ec4cf' },
+          { id: 's3', name: 'Reading', color: '#c9a0dc' },
+          { id: 's4', name: 'General', color: '#f0a868' },
+        ];
+        this.selectedSubjectId = 's1';
+        this.goals = [
+          {
+            id: 'g1',
+            title: 'Finish Chapter 4 notes & summary',
+            subject_id: 's3',
+            completed: false,
+            target_date: '2026-12-30',
+            created_at: '2026-12-30T08:00:00Z',
+            completed_at: null,
+          },
+          {
+            id: 'g2',
+            title: 'Complete two 25-minute deep work blocks',
+            subject_id: 's1',
+            completed: false,
+            target_date: '2026-12-30',
+            created_at: '2026-12-30T08:05:00Z',
+            completed_at: null,
+          },
+          {
+            id: 'g3',
+            title: '5-minute Box Breathing reset',
+            subject_id: 's4',
+            completed: true,
+            target_date: '2026-12-30',
+            created_at: '2026-12-30T07:30:00Z',
+            completed_at: '2026-12-30T07:45:00Z',
+          },
+        ];
+        this.activeGoalId = 'g2';
+        this.stats = {
+          today_seconds: 5700,
+          week_seconds: 34200,
+          month_seconds: 128400,
+          total_seconds: 215000,
+          sessions_count: 84,
+          current_streak_days: 9,
+          longest_streak_days: 14,
+          subject_breakdown: [],
+          daily_series: [],
+          heatmap_year: 2026,
+          heatmap: [],
+        };
+        this.remainingSeconds = 18 * 60 + 42;
+        this.totalDurationSeconds = 25 * 60;
+      } else {
+        console.error('Init failed:', err);
+      }
     } finally {
       this.ready = true;
     }

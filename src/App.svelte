@@ -132,7 +132,7 @@
       id="spotify"
       title="Spotify / MPRIS"
       defaultX={42}
-      defaultY={545}
+      defaultY={572}
       width={330}
       minWidth={300}
       onClose={() => store.toggleWidget('spotify')}
