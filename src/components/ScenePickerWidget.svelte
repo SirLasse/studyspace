@@ -105,6 +105,18 @@
         oninput={(e) => store.updateConfigPatch({ background_blur: parseFloat(e.currentTarget.value) })}
       />
     </label>
+    <label class="slider-row">
+      <span>Video Speed ({(store.config.background_video_speed ?? 1).toFixed(2)}×)</span>
+      <input
+        type="range"
+        min="0.25"
+        max="1.5"
+        step="0.05"
+        value={store.config.background_video_speed ?? 1}
+        oninput={(e) =>
+          store.updateConfigPatch({ background_video_speed: parseFloat(e.currentTarget.value) })}
+      />
+    </label>
   </div>
 </div>
 

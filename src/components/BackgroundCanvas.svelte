@@ -7,6 +7,7 @@
   let posterCanvasEl = $state<HTMLCanvasElement | null>(null);
   let videoEl = $state<HTMLVideoElement | null>(null);
   let mediaError = $state('');
+  let isLoopRestarting = false;
 
   let customBg = $derived.by(() => {
     const active = store.config.active_scene;
@@ -15,35 +16,48 @@
     return store.config.custom_backgrounds.find((b) => b.id === id) ?? null;
   });
 
+  function applyVideoSpeed() {
+    if (!videoEl) return;
+    const speed = Math.max(0.25, Math.min(1.5, store.config.background_video_speed ?? 1.0));
+    videoEl.defaultPlaybackRate = speed;
+    if (Math.abs(videoEl.playbackRate - speed) > 0.001) {
+      videoEl.playbackRate = speed;
+    }
+  }
+
   function capturePosterFrame() {
     if (!videoEl || !posterCanvasEl || videoEl.videoWidth === 0) return;
-    posterCanvasEl.width = videoEl.videoWidth;
-    posterCanvasEl.height = videoEl.videoHeight;
+    if (posterCanvasEl.width !== videoEl.videoWidth || posterCanvasEl.height !== videoEl.videoHeight) {
+      posterCanvasEl.width = videoEl.videoWidth;
+      posterCanvasEl.height = videoEl.videoHeight;
+    }
     const pctx = posterCanvasEl.getContext('2d');
     if (pctx) {
       pctx.drawImage(videoEl, 0, 0, posterCanvasEl.width, posterCanvasEl.height);
     }
   }
 
-  function handleVideoTimeUpdate() {
-    if (!videoEl || !Number.isFinite(videoEl.duration) || videoEl.duration <= 0.6) return;
-    // Seek slightly before EOF so WebKitGTK/GStreamer avoids EOS decoder flush (blackscreen)
-    if (videoEl.duration - videoEl.currentTime <= 0.18) {
-      capturePosterFrame();
-      videoEl.currentTime = 0.02;
-      if (videoEl.paused) {
-        void videoEl.play().catch(() => {});
-      }
-    }
+  function handleVideoEnded() {
+    if (!videoEl || isLoopRestarting) return;
+    isLoopRestarting = true;
+    // Hold exact final frame on the backing canvas while seeking to exact keyframe 0
+    capturePosterFrame();
+    videoEl.currentTime = 0;
+    applyVideoSpeed();
+    void videoEl.play().catch(() => {});
+  }
+
+  function handleVideoSeeked() {
+    isLoopRestarting = false;
+    applyVideoSpeed();
   }
 
   $effect(() => {
     const _scene = store.config.active_scene;
+    const _speed = store.config.background_video_speed;
     mediaError = '';
-    if (videoEl && customBg?.kind === 'video') {
-      videoEl.load();
-      void videoEl.play().catch(() => {});
-    }
+    isLoopRestarting = false;
+    applyVideoSpeed();
   });
 
   onMount(() => {
@@ -459,12 +473,17 @@
           class="bg-media"
           src={toAssetUrl(customBg.path)}
           autoplay
-          loop
           muted
           playsinline
           preload="auto"
-          onloadeddata={capturePosterFrame}
-          ontimeupdate={handleVideoTimeUpdate}
+          onloadedmetadata={applyVideoSpeed}
+          onloadeddata={() => {
+            applyVideoSpeed();
+            capturePosterFrame();
+          }}
+          onplaying={applyVideoSpeed}
+          onseeked={handleVideoSeeked}
+          onended={handleVideoEnded}
           onerror={() => (mediaError = `Failed to load video (${customBg.name}).`)}
         ></video>
       {:else}

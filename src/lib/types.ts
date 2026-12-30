@@ -48,6 +48,7 @@ export interface AppConfig {
   active_scene: string;
   background_dim: number;
   background_blur: number;
+  background_video_speed: number;
   lite_mode: boolean;
   master_volume: number;
   builtin_sound_volumes: Record<string, number>;

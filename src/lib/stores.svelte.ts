@@ -74,6 +74,7 @@ const DEFAULT_CONFIG: AppConfig = {
   active_scene: 'lofi-night',
   background_dim: 0.28,
   background_blur: 0,
+  background_video_speed: 1.0,
   lite_mode: false,
   master_volume: 0.85,
   builtin_sound_volumes: {},
